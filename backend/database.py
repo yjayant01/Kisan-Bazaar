@@ -22,7 +22,7 @@ def init_db():
             email TEXT UNIQUE NOT NULL,
             phone TEXT NOT NULL,
             password TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('farmer', 'customer'))
+            role TEXT NOT NULL CHECK(role IN ('farmer', 'customer', 'admin'))
         )
     ''')
 
@@ -50,12 +50,56 @@ def init_db():
             product_id INTEGER NOT NULL,
             customer_id INTEGER NOT NULL,
             quantity TEXT NOT NULL,
+            total_price REAL DEFAULT 0.0,
+            delivery_address TEXT DEFAULT '',
+            contact_phone TEXT DEFAULT '',
+            payment_method TEXT DEFAULT 'Cash on Delivery',
             status TEXT DEFAULT 'Pending',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE,
             FOREIGN KEY (customer_id) REFERENCES users (id) ON DELETE CASCADE
         )
     ''')
+
+    # Ensure schema migrations for existing orders table if created earlier
+    cursor.execute("PRAGMA table_info(orders)")
+    existing_cols = [col[1] for col in cursor.fetchall()]
+    if 'total_price' not in existing_cols:
+        cursor.execute("ALTER TABLE orders ADD COLUMN total_price REAL DEFAULT 0.0")
+    if 'delivery_address' not in existing_cols:
+        cursor.execute("ALTER TABLE orders ADD COLUMN delivery_address TEXT DEFAULT ''")
+    if 'contact_phone' not in existing_cols:
+        cursor.execute("ALTER TABLE orders ADD COLUMN contact_phone TEXT DEFAULT ''")
+    if 'payment_method' not in existing_cols:
+        cursor.execute("ALTER TABLE orders ADD COLUMN payment_method TEXT DEFAULT 'Cash on Delivery'")
+
+    # Ensure users table supports 'admin' role
+    cursor.execute("SELECT sql FROM sqlite_master WHERE name='users'")
+    row = cursor.fetchone()
+    if row and "'admin'" not in row[0]:
+        cursor.execute("PRAGMA foreign_keys=OFF;")
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS users_temp (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                phone TEXT NOT NULL,
+                password TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('farmer', 'customer', 'admin'))
+            )
+        ''')
+        cursor.execute("INSERT INTO users_temp SELECT id, name, email, phone, password, role FROM users")
+        cursor.execute("DROP TABLE users")
+        cursor.execute("ALTER TABLE users_temp RENAME TO users")
+        cursor.execute("PRAGMA foreign_keys=ON;")
+
+    # Ensure default admin account exists
+    cursor.execute("SELECT id FROM users WHERE email='admin@kisan.com'")
+    if not cursor.fetchone():
+        cursor.execute('''
+            INSERT INTO users (name, email, phone, password, role)
+            VALUES (?, ?, ?, ?, ?)
+        ''', ('System Administrator', 'admin@kisan.com', '+91 9999999999', 'admin123', 'admin'))
 
     conn.commit()
 
@@ -68,16 +112,48 @@ def init_db():
         seed_data(cursor)
         conn.commit()
         print("[SUCCESS] Database successfully seeded!")
+    else:
+        # Ensure sample products for Aligarh exist if database was previously initialized
+        cursor.execute("SELECT COUNT(*) FROM products WHERE LOWER(location) LIKE '%aligarh%'")
+        if cursor.fetchone()[0] == 0:
+            aligarh_items = [
+                (
+                    1,
+                    'Fresh Green Peas (Hari Matar)',
+                    'Vegetables',
+                    45.0,
+                    '90 kg',
+                    'Aligarh, Uttar Pradesh',
+                    'Naturally grown, sweet and tender green peas harvested fresh daily from local farms in Aligarh.',
+                    'https://images.unsplash.com/photo-1587735243615-c03f25aaff15?w=600&auto=format&fit=crop&q=80'
+                ),
+                (
+                    2,
+                    'Farm Fresh Cauliflower (Gobhi)',
+                    'Vegetables',
+                    28.0,
+                    '100 units',
+                    'Aligarh, Uttar Pradesh',
+                    'Firm, spotless white cauliflower heads freshly harvested without harsh chemical sprays in Aligarh.',
+                    'https://images.unsplash.com/photo-1568584711075-3d021a7c3ca3?w=600&auto=format&fit=crop&q=80'
+                )
+            ]
+            cursor.executemany('''
+                INSERT INTO products (farmer_id, name, category, price, quantity, location, description, image)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ''', aligarh_items)
+            conn.commit()
 
     conn.close()
 
 def seed_data(cursor):
     """Populates the database with realistic sample records."""
-    # 1. Seed Users (2 Farmers, 1 Customer)
+    # 1. Seed Users (2 Farmers, 1 Customer, 1 Admin)
     users = [
         ('Ramesh Kumar', 'ramesh@kisan.com', '+91 9876543210', 'password123', 'farmer'),
         ('Suresh Patel', 'suresh@kisan.com', '+91 9812345678', 'password123', 'farmer'),
-        ('Anita Sharma', 'anita@gmail.com', '+91 9898989898', 'password123', 'customer')
+        ('Anita Sharma', 'anita@gmail.com', '+91 9898989898', 'password123', 'customer'),
+        ('System Administrator', 'admin@kisan.com', '+91 9999999999', 'admin123', 'admin')
     ]
     cursor.executemany('''
         INSERT INTO users (name, email, phone, password, role)
@@ -166,6 +242,26 @@ def seed_data(cursor):
             'Pune, Maharashtra',
             'Tender dark green spinach harvested with roots intact to retain garden freshness.',
             'https://images.unsplash.com/photo-1576045057995-568f588f82fb?w=600&auto=format&fit=crop&q=80'
+        ),
+        (
+            1,
+            'Fresh Green Peas (Hari Matar)',
+            'Vegetables',
+            45.0,
+            '90 kg',
+            'Aligarh, Uttar Pradesh',
+            'Naturally grown, sweet and tender green peas harvested fresh daily from local farms in Aligarh.',
+            'https://images.unsplash.com/photo-1587735243615-c03f25aaff15?w=600&auto=format&fit=crop&q=80'
+        ),
+        (
+            2,
+            'Farm Fresh Cauliflower (Gobhi)',
+            'Vegetables',
+            28.0,
+            '100 units',
+            'Aligarh, Uttar Pradesh',
+            'Firm, spotless white cauliflower heads freshly harvested without harsh chemical sprays in Aligarh.',
+            'https://images.unsplash.com/photo-1568584711075-3d021a7c3ca3?w=600&auto=format&fit=crop&q=80'
         )
     ]
     cursor.executemany('''

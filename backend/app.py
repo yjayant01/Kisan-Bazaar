@@ -3,7 +3,7 @@ from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 from database import init_db
-from models import UserModel, ProductModel, OrderModel
+from models import UserModel, ProductModel, OrderModel, AdminModel
 
 app = Flask(__name__)
 # Enable CORS for all routes so React frontend on localhost:5173 can communicate seamlessly
@@ -44,8 +44,8 @@ def register():
     if not all([name, email, phone, password, role]):
         return jsonify({"error": "All fields are required"}), 400
 
-    if role not in ['farmer', 'customer']:
-        return jsonify({"error": "Role must be 'farmer' or 'customer'"}), 400
+    if role not in ['farmer', 'customer', 'admin']:
+        return jsonify({"error": "Role must be 'farmer', 'customer', or 'admin'"}), 400
 
     if UserModel.find_by_email(email):
         return jsonify({"error": "An account with this email already exists"}), 409
@@ -66,7 +66,15 @@ def login():
         return jsonify({"error": "Email and password are required"}), 400
 
     user = UserModel.find_by_email(email)
-    if not user or user['password'] != password:
+    if not user:
+        return jsonify({"error": "Invalid email or password"}), 401
+
+    pwd_match = (user['password'] == password)
+    if not pwd_match and user['password'].startswith('scrypt:'):
+        from werkzeug.security import check_password_hash
+        pwd_match = check_password_hash(user['password'], password)
+
+    if not pwd_match:
         return jsonify({"error": "Invalid email or password"}), 401
 
     # Return safe user data without password
@@ -85,16 +93,21 @@ def login():
 # --- PRODUCT APIS ---
 @app.route('/api/products', methods=['GET'])
 def get_products():
-    search = request.args.get('search', '').strip()
-    category = request.args.get('category', '').strip()
-    location = request.args.get('location', '').strip()
+    try:
+        search = (request.args.get('search') or request.args.get('q') or '').strip()
+        category = request.args.get('category', '').strip()
+        location = (request.args.get('location') or request.args.get('city') or '').strip()
+        sort = request.args.get('sort', 'newest').strip()
 
-    products = ProductModel.get_all(
-        search=search if search else None,
-        category=category if category else None,
-        location=location if location else None
-    )
-    return jsonify(products), 200
+        products = ProductModel.get_all(
+            search=search if search else None,
+            category=category if category else None,
+            location=location if location else None,
+            sort=sort
+        )
+        return jsonify(products), 200
+    except Exception as e:
+        return jsonify({"error": f"Failed to fetch products: {str(e)}"}), 500
 
 @app.route('/api/products/<int:product_id>', methods=['GET'])
 def get_product(product_id):
@@ -111,7 +124,7 @@ def create_product():
     category = data.get('category', '').strip()
     price = data.get('price')
     quantity = data.get('quantity', '').strip()
-    location = data.get('location', '').strip()
+    location = (data.get('location') or data.get('city') or '').strip()
     description = data.get('description', '').strip()
     image = data.get('image', '').strip()
 
@@ -152,7 +165,7 @@ def update_product(product_id):
     category = data.get('category', existing['category']).strip()
     price = data.get('price', existing['price'])
     quantity = data.get('quantity', existing['quantity']).strip()
-    location = data.get('location', existing['location']).strip()
+    location = (data.get('location') or data.get('city') or existing['location']).strip()
     description = data.get('description', existing['description']).strip()
     image = data.get('image', existing['image']).strip()
 
@@ -190,29 +203,90 @@ def get_farmer_products(farmer_id):
     products = ProductModel.get_by_farmer(farmer_id)
     return jsonify(products), 200
 
-# --- ORDER / REQUEST APIS ---
+# --- ORDER / CART CHECKOUT APIS ---
 @app.route('/api/orders', methods=['POST'])
 def create_order():
     data = request.get_json() or {}
-    product_id = data.get('product_id')
     customer_id = data.get('customer_id')
-    quantity = data.get('quantity', '').strip()
+    delivery_address = data.get('delivery_address', '').strip()
+    contact_phone = data.get('contact_phone', '').strip()
+    payment_method = data.get('payment_method', 'Cash on Delivery').strip()
 
-    if not all([product_id, customer_id, quantity]):
-        return jsonify({"error": "product_id, customer_id, and quantity are required"}), 400
+    if not customer_id:
+        return jsonify({"error": "customer_id is required"}), 400
+
+    # 1. Multi-item cart checkout: { items: [...], customer_id, delivery_address, contact_phone, payment_method }
+    items = data.get('items')
+    if isinstance(items, list) and len(items) > 0:
+        created_order_ids = []
+        for item in items:
+            product_id = item.get('product_id')
+            qty_val = str(item.get('quantity', '1')).strip()
+            item_total = float(item.get('total_price') or item.get('item_total') or 0.0)
+
+            product = ProductModel.get_by_id(product_id)
+            if not product:
+                continue
+
+            # Calculate total if not provided
+            if item_total <= 0:
+                # Try parsing numeric portion of quantity
+                import re
+                num_match = re.search(r'[\d.]+', qty_val)
+                qty_num = float(num_match.group(0)) if num_match else 1.0
+                item_total = round(product['price'] * qty_num, 2)
+
+            order_id = OrderModel.create(
+                product_id=int(product_id),
+                customer_id=int(customer_id),
+                quantity=qty_val,
+                total_price=item_total,
+                delivery_address=delivery_address,
+                contact_phone=contact_phone,
+                payment_method=payment_method,
+                status='Pending'
+            )
+            created_order_ids.append(order_id)
+
+        if not created_order_ids:
+            return jsonify({"error": "No valid products found to order"}), 400
+
+        return jsonify({
+            "message": "Order placed successfully! Fresh produce has been ordered from local farmers.",
+            "order_ids": created_order_ids,
+            "count": len(created_order_ids)
+        }), 201
+
+    # 2. Single product order fallback
+    product_id = data.get('product_id')
+    quantity = str(data.get('quantity', '')).strip()
+
+    if not all([product_id, quantity]):
+        return jsonify({"error": "product_id and quantity are required"}), 400
 
     product = ProductModel.get_by_id(product_id)
     if not product:
         return jsonify({"error": "Product does not exist"}), 404
 
+    total_price = float(data.get('total_price') or 0.0)
+    if total_price <= 0:
+        import re
+        num_match = re.search(r'[\d.]+', quantity)
+        qty_num = float(num_match.group(0)) if num_match else 1.0
+        total_price = round(product['price'] * qty_num, 2)
+
     order_id = OrderModel.create(
         product_id=int(product_id),
         customer_id=int(customer_id),
         quantity=quantity,
+        total_price=total_price,
+        delivery_address=delivery_address,
+        contact_phone=contact_phone,
+        payment_method=payment_method,
         status='Pending'
     )
     return jsonify({
-        "message": "Order placed successfully! The farmer has been notified.",
+        "message": "Order placed successfully! Fresh produce has been ordered from the farmer.",
         "order_id": order_id
     }), 201
 
@@ -220,13 +294,16 @@ def create_order():
 def get_orders():
     customer_id = request.args.get('customer_id')
     farmer_id = request.args.get('farmer_id')
+    status = request.args.get('status')
+    search = request.args.get('search')
 
     if customer_id:
         orders = OrderModel.get_by_customer(int(customer_id))
     elif farmer_id:
-        orders = OrderModel.get_by_farmer(int(farmer_id))
+        orders = OrderModel.get_by_farmer(int(farmer_id), status=status, search=search)
     else:
-        return jsonify({"error": "customer_id or farmer_id query parameter is required"}), 400
+        # Admin or general orders retrieval
+        orders = OrderModel.get_all(status=status, search=search)
 
     return jsonify(orders), 200
 
@@ -240,6 +317,29 @@ def update_order_status(order_id):
 
     OrderModel.update_status(order_id, status)
     return jsonify({"message": f"Order status updated to '{status}'"}), 200
+
+# --- ADMINISTRATOR APIS ---
+@app.route('/api/admin/stats', methods=['GET'])
+def get_admin_stats():
+    stats = AdminModel.get_stats()
+    return jsonify(stats), 200
+
+@app.route('/api/admin/users', methods=['GET'])
+def get_admin_users():
+    search = request.args.get('search', '').strip()
+    role = request.args.get('role', '').strip()
+    users = UserModel.get_all(search=search if search else None, role=role if role else None)
+    return jsonify(users), 200
+
+@app.route('/api/admin/users/<int:user_id>', methods=['DELETE'])
+def delete_admin_user(user_id):
+    user = UserModel.find_by_id(user_id)
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    if user['role'] == 'admin':
+        return jsonify({"error": "Cannot delete administrator accounts"}), 403
+    UserModel.delete(user_id)
+    return jsonify({"message": f"User '{user['name']}' deleted successfully"}), 200
 
 # --- FILE UPLOAD API ---
 @app.route('/api/upload', methods=['POST'])

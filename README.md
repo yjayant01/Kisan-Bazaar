@@ -35,21 +35,24 @@ Kisan Bazaar/
 │       ├── App.jsx         # App router and master layout
 │       ├── styles.css      # Agricultural green themed CSS styling
 │       ├── context/
-│       │   └── AuthContext.jsx   # User login/logout and session management
+│       │   ├── AuthContext.jsx   # User login/logout and session management
+│       │   └── CartContext.jsx   # Shopping cart state, counter badge, & localStorage sync
 │       ├── components/
-│       │   ├── Navbar.jsx        # Navigation bar with role badges
+│       │   ├── Navbar.jsx        # Navigation bar with role badges & Cart badge
 │       │   ├── Footer.jsx        # Footer with project details
-│       │   ├── ProductCard.jsx   # Produce card with price, stock, farmer
+│       │   ├── ProductCard.jsx   # Produce card with price, stock, quick Add to Cart
 │       │   └── ProductForm.jsx   # Form to Add & Edit produce with presets
 │       └── pages/
 │           ├── Home.jsx              # Hero banner, features & featured produce
 │           ├── Products.jsx          # Catalog with search, category & location filters
-│           ├── ProductDetails.jsx    # Produce details, farmer contact & order form
+│           ├── ProductDetails.jsx    # Produce details, Add to Cart & Buy Now checkout
+│           ├── Cart.jsx              # Shopping cart & direct order placement with address
 │           ├── SellProduct.jsx       # Produce listing page for farmers
 │           ├── Login.jsx             # User login with quick demo credentials
 │           ├── Register.jsx          # Registration with Farmer/Customer role
-│           ├── FarmerDashboard.jsx   # Product & Order management for farmers
-│           ├── CustomerDashboard.jsx # Order tracker & farmer contact directory
+│           ├── FarmerDashboard.jsx   # Product inventory & incoming customer orders with filters
+│           ├── CustomerDashboard.jsx # Order tracker & connected farmers directory
+│           ├── AdminDashboard.jsx    # System Administrator panel (users, listings, orders, metrics)
 │           └── About.jsx             # Project background and problem statement
 └── README.md
 ```
@@ -128,9 +131,10 @@ Ensure you have the following installed on your computer:
 
 | Role | Email | Password | What You Can Test |
 | :--- | :--- | :--- | :--- |
-| **Farmer** | `ramesh@kisan.com` | `password123` | Add Produce, Edit Produce, Delete Produce, Accept/Complete Orders |
-| **Farmer** | `suresh@kisan.com` | `password123` | View listed Mangoes, Rice, Mustard; manage listings |
-| **Customer** | `anita@gmail.com` | `password123` | Browse catalog, Filter by Category/City, Request produce, View Order History |
+| **Farmer** | `ramesh@kisan.com` | `password123` | Add Produce, Edit Produce, Delete Produce, Filter Products & Orders, Fulfill Orders |
+| **Farmer** | `suresh@kisan.com` | `password123` | View listed Mangoes, Rice, Mustard; manage harvest listings & orders |
+| **Customer** | `anita@gmail.com` | `password123` | Browse catalog, Filter by Category/City, Add to Cart, Direct Place Order, View Order History |
+| **Administrator** | `admin@kisan.com` | `admin123` | View platform analytics, Manage & delete users, Moderate produce, Supervise all orders |
 
 *(You can also click **Register** to create any new Farmer or Customer account).*
 
@@ -140,7 +144,7 @@ Ensure you have the following installed on your computer:
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/register` | Register a new user (`farmer` or `customer`) |
+| `POST` | `/api/register` | Register a new user (`farmer`, `customer`, or `admin`) |
 | `POST` | `/api/login` | Authenticate user and return session data |
 | `GET` | `/api/products` | Get products (supports `?search=`, `?category=`, `?location=`) |
 | `GET` | `/api/products/<id>` | Get complete details of a single product with farmer info |
@@ -148,9 +152,12 @@ Ensure you have the following installed on your computer:
 | `PUT` | `/api/products/<id>` | Update an existing produce listing |
 | `DELETE` | `/api/products/<id>` | Delete a produce listing |
 | `GET` | `/api/farmers/<id>/products` | Retrieve all produce listed by a specific farmer |
-| `POST` | `/api/orders` | Submit a purchase request / order for produce |
-| `GET` | `/api/orders` | Retrieve orders filtered by `?customer_id=` or `?farmer_id=` |
+| `POST` | `/api/orders` | Direct order checkout (multi-item cart or single product) with address, phone & COD |
+| `GET` | `/api/orders` | Retrieve orders (filtered by `?customer_id=`, `?farmer_id=`, `?status=`, `?search=`, or all for Admin) |
 | `PUT` | `/api/orders/<id>/status` | Update order status (`Pending`, `Accepted`, `Completed`, `Cancelled`) |
+| `GET` | `/api/admin/stats` | System metrics: users by role, active listings, revenue, order totals |
+| `GET` | `/api/admin/users` | List all users (supports `?search=` and `?role=`) |
+| `DELETE` | `/api/admin/users/<id>` | Remove a user account and associated records |
 | `POST` | `/api/upload` | Upload a product photo to the backend server |
 
 ---

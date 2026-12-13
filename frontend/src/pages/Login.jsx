@@ -23,7 +23,9 @@ const Login = () => {
       const user = response.data.user;
       login(user);
 
-      if (user.role === 'farmer') {
+      if (user.role === 'admin') {
+        navigate('/admin');
+      } else if (user.role === 'farmer') {
         navigate('/farmer-dashboard');
       } else {
         navigate('/products');
@@ -37,9 +39,9 @@ const Login = () => {
   };
 
   // Helper for quick testing with sample accounts
-  const fillSampleAccount = (sampleEmail) => {
+  const fillSampleAccount = (sampleEmail, samplePassword = 'password123') => {
     setEmail(sampleEmail);
-    setPassword('password123');
+    setPassword(samplePassword);
   };
 
   return (
@@ -105,20 +107,28 @@ const Login = () => {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => fillSampleAccount('ramesh@kisan.com')}
+              onClick={() => fillSampleAccount('ramesh@kisan.com', 'password123')}
             >
               Farmer: Ramesh
             </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => fillSampleAccount('anita@gmail.com')}
+              onClick={() => fillSampleAccount('anita@gmail.com', 'password123')}
             >
               Customer: Anita
             </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ borderColor: '#818cf8', color: '#4338ca', backgroundColor: '#eef2ff' }}
+              onClick={() => fillSampleAccount('admin@kisan.com', 'admin123')}
+            >
+              🛡️ Admin
+            </button>
           </div>
           <p style={{ color: '#6b7280', fontSize: '0.75rem', marginTop: '6px' }}>
-            Password for both: <code>password123</code>
+            Farmer & Customer: <code>password123</code> | Admin: <code>admin123</code>
           </p>
         </div>
 
